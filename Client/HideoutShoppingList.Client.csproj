@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>HideoutShoppingList.Client</AssemblyName>
+    <RootNamespace>HideoutShoppingList</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Version>1.0.0</Version>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+
+    <!-- Your SPT folder (the one with EscapeFromTarkov.exe). Override with -p:SPTPath="D:\SPT" -->
+    <SPTPath Condition="'$(SPTPath)' == ''">C:\SPT</SPTPath>
+    <ManagedPath>$(SPTPath)\EscapeFromTarkov_Data\Managed</ManagedPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="BepInEx"><HintPath>$(SPTPath)\BepInEx\core\BepInEx.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="spt-common"><HintPath>$(SPTPath)\BepInEx\plugins\spt\spt-common.dll</HintPath><Private>false</Private></Reference>
+
+    <!-- The game's own assemblies (Assembly-CSharp, Comfort, Newtonsoft.Json, UnityEngine.*).
+         The .NET runtime libraries in the same folder are left out so they don't clash with netstandard. -->
+    <Reference Include="$(ManagedPath)\*.dll"
+               Exclude="$(ManagedPath)\mscorlib.dll;$(ManagedPath)\netstandard.dll;$(ManagedPath)\System*.dll;$(ManagedPath)\Mono.*.dll;$(ManagedPath)\Microsoft.*.dll">
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <Target Name="CopyToSPT" AfterTargets="Build" Condition="Exists('$(SPTPath)\BepInEx\plugins')">
+    <MakeDir Directories="$(SPTPath)\BepInEx\plugins\HideoutShoppingList" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(SPTPath)\BepInEx\plugins\HideoutShoppingList" />
+    <Message Importance="high" Text="Client plugin installed to $(SPTPath)\BepInEx\plugins\HideoutShoppingList" />
+  </Target>
+
+</Project>

@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>HideoutShoppingList.Server</AssemblyName>
+    <RootNamespace>HideoutShoppingList</RootNamespace>
+    <Version>1.0.0</Version>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+
+    <!-- Your SPT folder (the one with EscapeFromTarkov.exe). Override with -p:SPTPath="D:\SPT" -->
+    <SPTPath Condition="'$(SPTPath)' == ''">C:\SPT</SPTPath>
+    <RuntimeDir>$(SPTPath)\SPT_Runtime</RuntimeDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="SPTarkov.Server.Core"><HintPath>$(RuntimeDir)\SPTarkov.Server.Core.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="SPTarkov.DI"><HintPath>$(RuntimeDir)\SPTarkov.DI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="SPTarkov.Common"><HintPath>$(RuntimeDir)\SPTarkov.Common.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="SemanticVersioning"><HintPath>$(RuntimeDir)\SemanticVersioning.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+
+  <Target Name="CopyToSPT" AfterTargets="Build" Condition="Exists('$(RuntimeDir)\user\mods')">
+    <MakeDir Directories="$(RuntimeDir)\user\mods\HideoutShoppingList" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(RuntimeDir)\user\mods\HideoutShoppingList" />
+    <Message Importance="high" Text="Server mod installed to $(RuntimeDir)\user\mods\HideoutShoppingList" />
+  </Target>
+
+</Project>
