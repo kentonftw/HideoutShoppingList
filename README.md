@@ -1,6 +1,6 @@
 # Hideout Shopping List (SPT 4.1)
 
-By Kentonftw. Version 1.0.0.
+By Kentonftw. Version 1.0.1.
 
 Press **F9** in raid to see what you still need to find for the **next level of each hideout station**, minus what's already in your stash.
 

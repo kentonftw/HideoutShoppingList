@@ -7,7 +7,7 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>HideoutShoppingList.Server</AssemblyName>
     <RootNamespace>HideoutShoppingList</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <GenerateDependencyFile>false</GenerateDependencyFile>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>

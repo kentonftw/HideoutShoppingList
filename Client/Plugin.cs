@@ -12,6 +12,7 @@ using EFT;
 using EFT.Interactive;
 using EFT.InventoryLogic;
 using EFT.UI.DragAndDrop;
+using HarmonyLib;
 using Newtonsoft.Json;
 using SPT.Common.Http;
 using UnityEngine;
@@ -26,7 +27,7 @@ namespace HideoutShoppingList
     {
         public const string PluginGuid = "com.kentonftw.hideoutshoppinglist";
         public const string PluginName = "Hideout Shopping List";
-        public const string PluginVersion = "1.0.0";
+        public const string PluginVersion = "1.0.1";
         private const string Route = "/hideoutshoppinglist/get";
 
         // Roubles, dollars, euros. GP coins are lootable, so they stay in the list.
@@ -74,18 +75,25 @@ namespace HideoutShoppingList
         private bool _dirty = true;
 
         // Item marks
-        private readonly List<Mark> _marks = new List<Mark>();
-        private float _nextMarkScan;
+        // Badges live on the game's own item views (like checkmark mods), so they scroll with them for free.
+        internal static Plugin Instance;
+        private const string BadgeName = "HideoutShoppingList_Badge";
+        private readonly HashSet<ItemView> _trackedViews = new HashSet<ItemView>();
+        private readonly Dictionary<ItemView, Badge> _badges = new Dictionary<ItemView, Badge>();
+        private bool _badgesDirty;
+        private int _badgeStyleVersion;
+        private float _nextBadgeRefresh;
+        private Sprite _badgeSprite;
+        private Row _hoverRow;
+        private static bool _loggedBadgeError;
         private string _groundText;
-        private readonly Vector3[] _corners = new Vector3[4];
 
         // Styles
-        private GUIStyle _textStyle, _headerStyle, _boxStyle, _markStyle, _tipStyle, _groundStyle;
+        private GUIStyle _textStyle, _headerStyle, _boxStyle, _tipStyle, _groundStyle;
         private int _styleFontSize = -1;
         private float _styleAlpha = -1;
         private Color _styleMarkColor;
-        private int _styleBadgeSize = -1;
-        private Texture2D _bg, _markBg, _tipBg;
+        private Texture2D _bg, _tipBg;
 
         private void Awake()
         {
@@ -133,7 +141,19 @@ namespace HideoutShoppingList
             _backgroundAlpha = Config.Bind("3. Layout", "Background opacity", 0.8f,
                 new ConfigDescription("", new AcceptableValueRange<float>(0f, 1f)));
 
-            Config.SettingChanged += (_, __) => _dirty = true;
+            Config.SettingChanged += (_, __) => { _dirty = true; _badgeStyleVersion++; };
+
+            Instance = this;
+            try
+            {
+                var target = AccessTools.Method(typeof(ItemView), nameof(ItemView.NewItemView));
+                var postfix = new HarmonyMethod(AccessTools.Method(typeof(Plugin), nameof(NewItemViewPostfix)));
+                new Harmony(PluginGuid).Patch(target, postfix: postfix);
+            }
+            catch (Exception ex)
+            {
+                Log.LogError("Couldn't hook item views, so loot badges are off: " + ex);
+            }
             Log.LogInfo($"{PluginName} {PluginVersion} loaded.");
         }
 
@@ -189,11 +209,14 @@ namespace HideoutShoppingList
             if (_dirty) Recompute();
 
             UpdateGroundLoot(player);
-            if (Time.unscaledTime >= _nextMarkScan)
+            // Re-check badges when the list changes, and every half second to catch items you've just searched.
+            if (_badgesDirty || Time.unscaledTime >= _nextBadgeRefresh)
             {
-                _nextMarkScan = Time.unscaledTime + 0.25f;
-                ScanItemViews();
+                _badgesDirty = false;
+                _nextBadgeRefresh = Time.unscaledTime + 0.5f;
+                RefreshBadges();
             }
+            UpdateHover();
         }
 
         private void RequestList()
@@ -297,6 +320,7 @@ namespace HideoutShoppingList
         private void Recompute()
         {
             _dirty = false;
+            _badgesDirty = true;
             _rows = new List<Row>();
             _rowsByTpl = new Dictionary<string, List<Row>>();
             _lines = new List<string>();
@@ -390,39 +414,152 @@ namespace HideoutShoppingList
             return null;
         }
 
-        // ---------------- Loot marks ----------------
+        // ---------------- Loot badges ----------------
 
-        private void ScanItemViews()
+        // Runs right after the game sets up any item icon (grids, slots, containers, bodies, stash).
+        private static void NewItemViewPostfix(ItemView __instance)
         {
-            _marks.Clear();
-            if (!_markItems.Value || _rowsByTpl.Count == 0 || !Cursor.visible) return;
             try
             {
-                foreach (ItemView view in FindObjectsOfType<ItemView>())
-                {
-                    if (view == null || !view.isActiveAndEnabled || !view.IsSearched) continue;
-                    var row = NeededRow(view.Item);
-                    if (row == null) continue;
-
-                    RectTransform rt = view.RectTransform;
-                    if (rt == null) continue;
-                    Canvas canvas = view.GetComponentInParent<Canvas>();
-                    if (canvas != null) canvas = canvas.rootCanvas;
-                    Camera cam = canvas == null || canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
-
-                    rt.GetWorldCorners(_corners); // 0 bottom-left, 1 top-left, 2 top-right, 3 bottom-right
-                    Vector2 bl = RectTransformUtility.WorldToScreenPoint(cam, _corners[0]);
-                    Vector2 tr = RectTransformUtility.WorldToScreenPoint(cam, _corners[2]);
-                    var rect = Rect.MinMaxRect(bl.x, Screen.height - tr.y, tr.x, Screen.height - bl.y);
-                    if (rect.width < 4 || rect.height < 4) continue;
-                    if (rect.xMax < 0 || rect.yMax < 0 || rect.xMin > Screen.width || rect.yMin > Screen.height) continue;
-                    _marks.Add(new Mark { Rect = rect, Row = row });
-                }
+                if (Instance == null || __instance == null) return;
+                Instance._trackedViews.Add(__instance);
+                Instance.ApplyBadge(__instance);
             }
             catch (Exception ex)
             {
-                Log.LogWarning("Item marks disabled for a bit: " + ex.Message);
-                _nextMarkScan = Time.unscaledTime + 10f;
+                if (_loggedBadgeError) return;
+                _loggedBadgeError = true;
+                Log.LogWarning("Badge error (shown once): " + ex);
+            }
+        }
+
+        private void RefreshBadges()
+        {
+            if (_trackedViews.Count == 0) return;
+            List<ItemView> dead = null;
+            foreach (var view in _trackedViews)
+            {
+                if (view == null) { (dead ??= new List<ItemView>()).Add(view); continue; }
+                if (!view.isActiveAndEnabled) continue;
+                try { ApplyBadge(view); }
+                catch { /* view is being torn down */ }
+            }
+            if (dead != null)
+                foreach (var v in dead) { _trackedViews.Remove(v); _badges.Remove(v); }
+            // Unity-destroyed keys compare equal to null; clear any left in the badge map too.
+            if (_badges.Count > _trackedViews.Count * 2 + 50)
+                foreach (var k in _badges.Keys.Where(k => k == null).ToList()) _badges.Remove(k);
+        }
+
+        private void ApplyBadge(ItemView view)
+        {
+            Row row = _markItems.Value && view.IsSearched ? NeededRow(view.Item) : null;
+            _badges.TryGetValue(view, out Badge badge);
+
+            if (row == null)
+            {
+                if (badge != null && badge.Go != null) badge.Go.SetActive(false);
+                if (badge != null) badge.Row = null;
+                return;
+            }
+
+            if (badge == null || badge.Go == null)
+            {
+                badge = CreateBadge(view);
+                _badges[view] = badge;
+            }
+
+            badge.Row = row;
+            // Only touch the UI when something changed, so the canvas isn't rebuilt for nothing.
+            if (badge.StyleVersion != _badgeStyleVersion)
+            {
+                badge.Image.color = _markColor.Value;
+                LayoutBadge(badge.Rect);
+                badge.StyleVersion = _badgeStyleVersion;
+            }
+            if (!badge.Go.activeSelf)
+            {
+                badge.Go.SetActive(true);
+                badge.Go.transform.SetAsLastSibling();
+            }
+        }
+
+        private Badge CreateBadge(ItemView view)
+        {
+            // Pooled views keep their badge child between uses; reuse it if it's there.
+            Transform existing = view.transform.Find(BadgeName);
+            GameObject go = existing != null ? existing.gameObject : new GameObject(BadgeName, typeof(RectTransform));
+            if (existing == null) go.transform.SetParent(view.transform, false);
+            go.transform.SetAsLastSibling();
+
+            var image = go.GetComponent<UnityEngine.UI.Image>();
+            if (image == null) image = go.AddComponent<UnityEngine.UI.Image>();
+            image.sprite = BadgeSprite();
+            image.raycastTarget = false; // never block clicks or drags
+            image.preserveAspect = true;
+
+            var layout = go.GetComponent<UnityEngine.UI.LayoutElement>();
+            if (layout == null) layout = go.AddComponent<UnityEngine.UI.LayoutElement>();
+            layout.ignoreLayout = true;
+
+            Canvas canvas = view.GetComponentInParent<Canvas>();
+            if (canvas != null) canvas = canvas.rootCanvas;
+            Camera cam = canvas == null || canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
+
+            return new Badge { Go = go, Rect = (RectTransform)go.transform, Image = image, View = view, Camera = cam, StyleVersion = -1 };
+        }
+
+        private void LayoutBadge(RectTransform rt)
+        {
+            bool right = _badgeCorner.Value == BadgeCorner.TopRight || _badgeCorner.Value == BadgeCorner.BottomRight;
+            bool top = _badgeCorner.Value == BadgeCorner.TopLeft || _badgeCorner.Value == BadgeCorner.TopRight;
+            var anchor = new Vector2(right ? 1f : 0f, top ? 1f : 0f);
+            rt.anchorMin = anchor;
+            rt.anchorMax = anchor;
+            rt.pivot = anchor;
+            rt.anchoredPosition = new Vector2(right ? -2f : 2f, top ? -2f : 2f);
+            rt.sizeDelta = new Vector2(_badgeSize.Value, _badgeSize.Value);
+            rt.localScale = Vector3.one;
+            rt.localRotation = Quaternion.identity;
+        }
+
+        // A white rounded square with a black "H"; the Image tints the white part with the badge color.
+        private Sprite BadgeSprite()
+        {
+            if (_badgeSprite != null) return _badgeSprite;
+            const int n = 32;
+            var tex = new Texture2D(n, n, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+            var px = new Color32[n * n];
+            const int r = 6;
+            for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++)
+            {
+                int cx = x < r ? r : x >= n - r ? n - r - 1 : x;
+                int cy = y < r ? r : y >= n - r ? n - r - 1 : y;
+                float d = Mathf.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
+                byte a = (byte)(Mathf.Clamp01(r + 0.5f - d) * 255);
+                bool h = (y >= 7 && y <= 24) && ((x >= 9 && x <= 13) || (x >= 18 && x <= 22) || (y >= 14 && y <= 17 && x >= 9 && x <= 22));
+                px[y * n + x] = h ? new Color32(15, 15, 15, 255) : new Color32(255, 255, 255, a);
+            }
+            tex.SetPixels32(px);
+            tex.Apply(false, true);
+            _badgeSprite = Sprite.Create(tex, new Rect(0, 0, n, n), new Vector2(0.5f, 0.5f), 100f);
+            return _badgeSprite;
+        }
+
+        private void UpdateHover()
+        {
+            _hoverRow = null;
+            if (!Cursor.visible || _badges.Count == 0) return;
+            Vector2 mouse = Input.mousePosition;
+            foreach (var b in _badges.Values)
+            {
+                if (b.Row == null || b.Go == null || !b.Go.activeInHierarchy || b.View == null) continue;
+                if (RectTransformUtility.RectangleContainsScreenPoint(b.View.RectTransform, mouse, b.Camera))
+                {
+                    _hoverRow = b.Row;
+                    return;
+                }
             }
         }
 
@@ -452,12 +589,12 @@ namespace HideoutShoppingList
 
         private void OnGUI()
         {
-            bool anything = _visible || _marks.Count > 0 || _groundText != null;
+            bool anything = _visible || _hoverRow != null || _groundText != null;
             if (!anything) return;
             EnsureStyles();
 
             if (_visible) DrawPanel();
-            if (_marks.Count > 0) DrawMarks();
+            if (_hoverRow != null) DrawTooltip(_hoverRow);
             if (_groundText != null)
             {
                 var r = new Rect(0, Screen.height * 0.5f + 40, Screen.width, _fontSize.Value + 12);
@@ -482,36 +619,19 @@ namespace HideoutShoppingList
             GUILayout.EndArea();
         }
 
-        private void DrawMarks()
+        private void DrawTooltip(Row r)
         {
-            float size = _badgeSize.Value;
+            string text = $"<b>Hideout</b>  {Math.Min(r.Have, r.Need)}/{r.Need}{(r.Fir ? "  <color=#ffd36b>FIR</color>" : "")}\n"
+                          + $"<color=#bbbbbb>{Esc(string.Join(", ", r.Stations))}</color>";
+            var content = new GUIContent(text);
+            float w = Mathf.Min(360f, _tipStyle.CalcSize(content).x + 4);
+            float h = _tipStyle.CalcHeight(content, w);
             Vector2 mouse = Event.current.mousePosition;
-            Mark hovered = null;
-
-            foreach (var m in _marks)
-            {
-                float bx = _badgeCorner.Value == BadgeCorner.TopRight || _badgeCorner.Value == BadgeCorner.BottomRight
-                    ? m.Rect.xMax - size - 2 : m.Rect.xMin + 2;
-                float by = _badgeCorner.Value == BadgeCorner.BottomLeft || _badgeCorner.Value == BadgeCorner.BottomRight
-                    ? m.Rect.yMax - size - 2 : m.Rect.yMin + 2;
-                var badge = new Rect(bx, by, size, size);
-                GUI.Label(badge, "H", _markStyle);
-                if (m.Rect.Contains(mouse)) hovered = m;
-            }
-
-            if (hovered != null)
-            {
-                var r = hovered.Row;
-                string text = $"<b>Hideout</b>  {Math.Min(r.Have, r.Need)}/{r.Need}{(r.Fir ? "  <color=#ffd36b>FIR</color>" : "")}\n"
-                              + $"<color=#bbbbbb>{Esc(string.Join(", ", r.Stations))}</color>";
-                var content = new GUIContent(text);
-                float w = Mathf.Min(360f, _tipStyle.CalcSize(content).x + 4);
-                float h = _tipStyle.CalcHeight(content, w);
-                float x = Mathf.Clamp(hovered.Rect.xMin, 0, Screen.width - w);
-                float y = hovered.Rect.yMin - h - 4;
-                if (y < 0) y = hovered.Rect.yMax + 4;
-                GUI.Label(new Rect(x, y, w, h), content, _tipStyle);
-            }
+            // Above-left of the cursor, so it doesn't cover the game's own item tooltip.
+            float x = Mathf.Clamp(mouse.x - w - 12, 0, Screen.width - w);
+            float y = mouse.y - h - 12;
+            if (y < 0) y = mouse.y + 20;
+            GUI.Label(new Rect(x, y, w, h), content, _tipStyle);
         }
 
         private string ItemLine(string name, int need, int have, bool fir, bool tool)
@@ -535,13 +655,11 @@ namespace HideoutShoppingList
         private void EnsureStyles()
         {
             if (_textStyle != null && _styleFontSize == _fontSize.Value
-                && Mathf.Approximately(_styleAlpha, _backgroundAlpha.Value) && _styleMarkColor == _markColor.Value
-                && _styleBadgeSize == _badgeSize.Value)
+                && Mathf.Approximately(_styleAlpha, _backgroundAlpha.Value) && _styleMarkColor == _markColor.Value)
                 return;
             _styleFontSize = _fontSize.Value;
             _styleAlpha = _backgroundAlpha.Value;
             _styleMarkColor = _markColor.Value;
-            _styleBadgeSize = _badgeSize.Value;
 
             _textStyle = new GUIStyle(GUI.skin.label) { fontSize = _styleFontSize, richText = true, wordWrap = false };
             _textStyle.normal.textColor = new Color(0.92f, 0.92f, 0.92f);
@@ -553,17 +671,6 @@ namespace HideoutShoppingList
             _bg = Solid(_bg, new Color(0.05f, 0.06f, 0.07f, _styleAlpha));
             _boxStyle = new GUIStyle(GUI.skin.box);
             _boxStyle.normal.background = _bg;
-
-            _markBg = Solid(_markBg, _styleMarkColor);
-            _markStyle = new GUIStyle(GUI.skin.label)
-            {
-                alignment = TextAnchor.MiddleCenter,
-                fontSize = Mathf.Max(7, _badgeSize.Value - 3),
-                fontStyle = FontStyle.Bold,
-                padding = new RectOffset(0, 0, 0, 0)
-            };
-            _markStyle.normal.background = _markBg;
-            _markStyle.normal.textColor = Color.black;
 
             _tipBg = Solid(_tipBg, new Color(0.03f, 0.03f, 0.04f, 0.95f));
             _tipStyle = new GUIStyle(GUI.skin.label)
@@ -597,9 +704,14 @@ namespace HideoutShoppingList
             public readonly List<string> Stations = new List<string>();
         }
 
-        private class Mark
+        private class Badge
         {
-            public Rect Rect;
+            public GameObject Go;
+            public RectTransform Rect;
+            public UnityEngine.UI.Image Image;
+            public int StyleVersion;
+            public ItemView View;
+            public Camera Camera;
             public Row Row;
         }
     }

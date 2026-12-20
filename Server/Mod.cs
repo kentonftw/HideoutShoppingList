@@ -21,7 +21,7 @@ public record HideoutShoppingListMetadata : IModMetadata
     public string Name { get; init; } = "Hideout Shopping List";
     public string Author { get; init; } = "Kentonftw";
     public List<string> Contributors { get; init; } = new();
-    public Version Version { get; init; } = new("1.0.0");
+    public Version Version { get; init; } = new("1.0.1");
     public Range SptVersion { get; init; } = new("~4.1.0");
     public bool HasPrepatcher { get; init; } = false;
     public List<string> Incompatibilities { get; init; } = new();
