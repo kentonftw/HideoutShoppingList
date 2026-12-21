@@ -27,7 +27,7 @@ namespace HideoutShoppingList
     {
         public const string PluginGuid = "com.kentonftw.hideoutshoppinglist";
         public const string PluginName = "Hideout Shopping List";
-        public const string PluginVersion = "1.0.1";
+        public const string PluginVersion = "1.0.2";
         private const string Route = "/hideoutshoppinglist/get";
 
         // Roubles, dollars, euros. GP coins are lootable, so they stay in the list.
@@ -47,7 +47,8 @@ namespace HideoutShoppingList
         private ConfigEntry<bool> _hideMoney, _hideCompleted, _includeLocked, _showStationsUnderItems, _keepNameColors;
         private ConfigEntry<bool> _countCarried;
         private ConfigEntry<bool> _markItems, _markGroundLoot;
-        private ConfigEntry<Color> _markColor;
+        private ConfigEntry<Color> _markColor, _markFilledColor;
+        private ConfigEntry<bool> _markFilled;
         private ConfigEntry<BadgeCorner> _badgeCorner;
         private ConfigEntry<int> _badgeSize;
         private ConfigEntry<float> _x, _y, _width, _maxHeight;
@@ -126,7 +127,11 @@ namespace HideoutShoppingList
             _markGroundLoot = Config.Bind("4. Loot marks", "Show needed loot you look at", true,
                 "When you look at a loose item on the ground that's on the list, show a note under the crosshair.");
             _markColor = Config.Bind("4. Loot marks", "Badge color", new Color(1f, 0.6f, 0.1f, 1f),
-                "Color of the badge on needed items.");
+                "Badge color for items you still need more of.");
+            _markFilled = Config.Bind("4. Loot marks", "Keep badge when you have enough", false,
+                "Keep the badge on hideout items after you have enough of them (shown in the second color), like checkmark mods do. Off: the badge disappears once you have enough.");
+            _markFilledColor = Config.Bind("4. Loot marks", "Badge color when you have enough", new Color(0.35f, 0.85f, 0.35f, 1f),
+                "Badge color for hideout items you already have enough of.");
             _badgeCorner = Config.Bind("4. Loot marks", "Badge corner", BadgeCorner.BottomLeft,
                 "Which corner of the item the badge goes in.");
             _badgeSize = Config.Bind("4. Loot marks", "Badge size", 12,
@@ -403,15 +408,26 @@ namespace HideoutShoppingList
         }
 
         /// <summary>The list row this item counts toward, if it's still needed. FIR requirements only take FIR items.</summary>
-        private Row NeededRow(Item item)
+        private Row NeededRow(Item item) => MatchingRow(item, onlyMissing: true);
+
+        /// <summary>
+        /// The list row this item counts toward. FIR requirements only take FIR items.
+        /// Prefers a row that still needs more; with onlyMissing false it also returns a row you've already filled.
+        /// </summary>
+        private Row MatchingRow(Item item, bool onlyMissing)
         {
             if (item == null || _rowsByTpl.Count == 0) return null;
             string tpl = item.StringTemplateId;
             if (tpl == null || !_rowsByTpl.TryGetValue(tpl, out var rows)) return null;
             bool fir = IsFir(item);
+            Row filled = null;
             foreach (var r in rows)
-                if (r.Have < r.Need && (!r.Fir || fir)) return r;
-            return null;
+            {
+                if (r.Fir && !fir) continue;
+                if (r.Have < r.Need) return r;
+                filled ??= r;
+            }
+            return onlyMissing ? null : filled;
         }
 
         // ---------------- Loot badges ----------------
@@ -453,7 +469,7 @@ namespace HideoutShoppingList
 
         private void ApplyBadge(ItemView view)
         {
-            Row row = _markItems.Value && view.IsSearched ? NeededRow(view.Item) : null;
+            Row row = _markItems.Value && view.IsSearched ? MatchingRow(view.Item, onlyMissing: !_markFilled.Value) : null;
             _badges.TryGetValue(view, out Badge badge);
 
             if (row == null)
@@ -470,12 +486,14 @@ namespace HideoutShoppingList
             }
 
             badge.Row = row;
+            bool filled = row.Have >= row.Need;
             // Only touch the UI when something changed, so the canvas isn't rebuilt for nothing.
-            if (badge.StyleVersion != _badgeStyleVersion)
+            if (badge.StyleVersion != _badgeStyleVersion || badge.Filled != filled)
             {
-                badge.Image.color = _markColor.Value;
+                badge.Image.color = filled ? _markFilledColor.Value : _markColor.Value;
                 LayoutBadge(badge.Rect);
                 badge.StyleVersion = _badgeStyleVersion;
+                badge.Filled = filled;
             }
             if (!badge.Go.activeSelf)
             {
@@ -621,7 +639,8 @@ namespace HideoutShoppingList
 
         private void DrawTooltip(Row r)
         {
-            string text = $"<b>Hideout</b>  {Math.Min(r.Have, r.Need)}/{r.Need}{(r.Fir ? "  <color=#ffd36b>FIR</color>" : "")}\n"
+            string text = $"<b>Hideout</b>  {Math.Min(r.Have, r.Need)}/{r.Need}{(r.Fir ? "  <color=#ffd36b>FIR</color>" : "")}"
+                          + (r.Have >= r.Need ? "  <color=#66dd66>have enough</color>" : "") + "\n"
                           + $"<color=#bbbbbb>{Esc(string.Join(", ", r.Stations))}</color>";
             var content = new GUIContent(text);
             float w = Mathf.Min(360f, _tipStyle.CalcSize(content).x + 4);
@@ -710,6 +729,7 @@ namespace HideoutShoppingList
             public RectTransform Rect;
             public UnityEngine.UI.Image Image;
             public int StyleVersion;
+            public bool Filled;
             public ItemView View;
             public Camera Camera;
             public Row Row;

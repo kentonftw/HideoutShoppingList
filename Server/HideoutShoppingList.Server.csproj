@@ -7,7 +7,7 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>HideoutShoppingList.Server</AssemblyName>
     <RootNamespace>HideoutShoppingList</RootNamespace>
-    <Version>1.0.1</Version>
+    <Version>1.0.2</Version>
     <GenerateDependencyFile>false</GenerateDependencyFile>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
@@ -18,10 +18,10 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Reference Include="SPTarkov.Server.Core"><HintPath>$(RuntimeDir)\SPTarkov.Server.Core.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="SPTarkov.DI"><HintPath>$(RuntimeDir)\SPTarkov.DI.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="SPTarkov.Common"><HintPath>$(RuntimeDir)\SPTarkov.Common.dll</HintPath><Private>false</Private></Reference>
-    <Reference Include="SemanticVersioning"><HintPath>$(RuntimeDir)\SemanticVersioning.dll</HintPath><Private>false</Private></Reference>
+    <!-- Build against SPT 4.1.0 so the mod loads on every 4.1.x server.
+         SPT refuses to load a mod built against a newer SPTarkov.Server.Core than the one it's running,
+         so don't build against your local (newer) SPT_Runtime DLLs. -->
+    <PackageReference Include="SPTarkov.Server.Core" Version="4.1.0" ExcludeAssets="runtime" PrivateAssets="all" />
   </ItemGroup>
 
   <Target Name="CopyToSPT" AfterTargets="Build" Condition="Exists('$(RuntimeDir)\user\mods')">

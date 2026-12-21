@@ -1,6 +1,6 @@
 # Hideout Shopping List (SPT 4.1)
 
-By Kentonftw. Version 1.0.1.
+By Kentonftw. Version 1.0.2.
 
 Press **F9** in raid to see what you still need to find for the **next level of each hideout station**, minus what's already in your stash.
 
@@ -22,7 +22,7 @@ The counts are your stash as it was when the raid started, **plus whatever you'r
 
 ### Loot marks
 
-- **Containers, bodies and your inventory:** needed items get an orange **H** badge in their bottom-left corner (you can change the corner). Hover over the item to see how many you have and which stations need it. Unsearched items are never marked, so it won't give away what's inside a container. Items only get a badge if they'd actually count, so a non-found-in-raid copy of a FIR-only item isn't marked.
+- **Containers, bodies, your inventory and stash:** items you still need more of get an orange **H** badge. Hover over the item to see your count and which stations need it. Turn on **Keep badge when you have enough** to also keep a green badge on hideout items you already have enough of. Unsearched items are never marked, so it won't give away what's inside a container, and a non-found-in-raid copy of a FIR-only item isn't marked.
 - **On the ground:** look at a loose item that's on the list and a note appears under your crosshair, for example `Hideout: Bolts 6/39 FIR`.
 
 ### Keys
@@ -69,7 +69,9 @@ Change these with F12 in game, or in `BepInEx\config\com.kentonftw.hideoutshoppi
 | Count carried items | true | In raid, adds what's in your backpack, rig, pockets and secure container to your stash count |
 | Mark needed items | true | The **H** badge on needed items in containers, bodies and your inventory |
 | Show needed loot you look at | true | The note under your crosshair for needed loose loot |
-| Badge color | orange | |
+| Badge color | orange | For items you still need more of |
+| Keep badge when you have enough | false | On: the badge stays (green) after you have enough. Off: it disappears |
+| Badge color when you have enough | green | |
 | Badge corner | BottomLeft | Which corner of the item the badge goes in |
 | Badge size | 12 | In pixels |
 | X / Y / Width / Max height / Font size / Background opacity | | Position and look |
