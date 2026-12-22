@@ -1,6 +1,6 @@
 # Hideout Shopping List (SPT 4.1)
 
-By Kentonftw. Version 1.0.2.
+By Kentonftw. Version 1.0.3.
 
 Press **F9** in raid to see what you still need to find for the **next level of each hideout station**, minus what's already in your stash.
 
@@ -29,6 +29,7 @@ The counts are your stash as it was when the raid started, **plus whatever you'r
 
 - **F9** shows or hides the list.
 - **F10** reloads it from the server. Use it out of raid after handing items in at a station.
+- **↑ / ↓ (arrow keys)** scroll the list while it's open, so you don't need the inventory open for a cursor. Tap to move one line, or hold to keep scrolling.
 
 It has two parts. A small server mod works out the list from your profile, and a client plugin draws it on screen.
 
@@ -59,6 +60,8 @@ Change these with F12 in game, or in `BepInEx\config\com.kentonftw.hideoutshoppi
 |---|---|---|
 | Toggle key | F9 | Show or hide the list |
 | Refresh key | F10 | Reload the list from the server |
+| Scroll up key / Scroll down key | ↑ / ↓ | Scroll the open list without a cursor |
+| Scroll speed | 12 | Lines per second while a scroll key is held |
 | Only in raid | true | Turn off to also use it in the menus (it refreshes each time you open it) |
 | View | ByItem | `ByItem` lists each item once with the total missing. `ByStation` groups items by station |
 | Hide money | true | Hides roubles, dollars and euros. GP coins still show |

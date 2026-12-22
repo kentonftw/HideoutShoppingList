@@ -27,7 +27,7 @@ namespace HideoutShoppingList
     {
         public const string PluginGuid = "com.kentonftw.hideoutshoppinglist";
         public const string PluginName = "Hideout Shopping List";
-        public const string PluginVersion = "1.0.2";
+        public const string PluginVersion = "1.0.3";
         private const string Route = "/hideoutshoppinglist/get";
 
         // Roubles, dollars, euros. GP coins are lootable, so they stay in the list.
@@ -41,7 +41,8 @@ namespace HideoutShoppingList
         internal static ManualLogSource Log;
 
         // ---- Config ----
-        private ConfigEntry<KeyboardShortcut> _toggleKey, _refreshKey;
+        private ConfigEntry<KeyboardShortcut> _toggleKey, _refreshKey, _scrollUpKey, _scrollDownKey;
+        private ConfigEntry<float> _scrollSpeed;
         private ConfigEntry<bool> _onlyInRaid;
         private ConfigEntry<ViewMode> _viewMode;
         private ConfigEntry<bool> _hideMoney, _hideCompleted, _includeLocked, _showStationsUnderItems, _keepNameColors;
@@ -62,6 +63,9 @@ namespace HideoutShoppingList
         private ShoppingListResponse _data;
         private string _status = "Press the toggle key to load.";
         private Vector2 _scroll;
+        private float _scrollMax;
+        private float _measuredListHeight, _measuredHeaderHeight;
+        private float _scrollHeldSince;
 
         // What you're carrying (in raid), by template id
         private readonly Dictionary<string, int> _carriedAll = new Dictionary<string, int>();
@@ -104,6 +108,12 @@ namespace HideoutShoppingList
                 "Shows or hides the shopping list.");
             _refreshKey = Config.Bind("1. General", "Refresh key", new KeyboardShortcut(KeyCode.F10),
                 "Reloads the list from the server (useful after handing items in at a station).");
+            _scrollUpKey = Config.Bind("1. General", "Scroll up key", new KeyboardShortcut(KeyCode.UpArrow),
+                "Scrolls the list up while it's open, no cursor needed. Hold to keep scrolling.");
+            _scrollDownKey = Config.Bind("1. General", "Scroll down key", new KeyboardShortcut(KeyCode.DownArrow),
+                "Scrolls the list down while it's open, no cursor needed. Hold to keep scrolling.");
+            _scrollSpeed = Config.Bind("1. General", "Scroll speed", 12f,
+                new ConfigDescription("How many lines per second the scroll keys move the list.", new AcceptableValueRange<float>(2f, 40f)));
             _onlyInRaid = Config.Bind("1. General", "Only in raid", true,
                 "Only allow the list panel to be shown during a raid.");
             _viewMode = Config.Bind("1. General", "View", ViewMode.ByItem,
@@ -202,6 +212,7 @@ namespace HideoutShoppingList
                 if (_visible && (_data == null || !inRaid)) RequestList();
             }
             if (_refreshKey.Value.IsDown()) RequestList();
+            if (_visible) ScrollWithKeys();
 
             CollectResponse();
 
@@ -620,21 +631,65 @@ namespace HideoutShoppingList
             }
         }
 
+        // Keyboard scrolling, so the list can be scrolled in raid without opening the inventory for a cursor.
+        // A tap moves one line; holding keeps scrolling at the configured speed.
+        private void ScrollWithKeys()
+        {
+            float line = _fontSize.Value + 7;
+            float dir = 0f;
+            if (_scrollUpKey.Value.IsDown()) _scroll.y -= line;
+            if (_scrollDownKey.Value.IsDown()) _scroll.y += line;
+            if (_scrollUpKey.Value.IsPressed()) dir -= 1f;
+            if (_scrollDownKey.Value.IsPressed()) dir += 1f;
+            if (dir != 0f && Time.unscaledTime - _scrollHeldSince > 0.25f)
+                _scroll.y += dir * _scrollSpeed.Value * line * Time.unscaledDeltaTime;
+            if (dir == 0f) _scrollHeldSince = Time.unscaledTime;
+            _scroll.y = Mathf.Clamp(_scroll.y, 0f, _scrollMax);
+        }
+
         private void DrawPanel()
         {
+            // Size the panel from what was actually drawn last frame (line heights vary with formatting);
+            // fall back to an estimate on the first frame.
             float lineHeight = _fontSize.Value + 7;
-            float contentHeight = lineHeight * (_lines.Count + 1) + 16;
+            float contentHeight = _measuredListHeight > 0f
+                ? _measuredHeaderHeight + _measuredListHeight + 20f
+                : lineHeight * (_lines.Count + 1) + 16;
             float height = Mathf.Min(contentHeight, _maxHeight.Value);
             var rect = new Rect(_x.Value, _y.Value, _width.Value, height);
 
             GUI.Box(rect, GUIContent.none, _boxStyle);
             GUILayout.BeginArea(new Rect(rect.x + 8, rect.y + 6, rect.width - 16, rect.height - 12));
-            GUILayout.Label(_header, _headerStyle);
+            string header = _header;
+            if (_scrollMax > 0f)
+                header += $"  <color=#777777><size={Math.Max(8, _fontSize.Value - 3)}>{KeyName(_scrollUpKey.Value)}/{KeyName(_scrollDownKey.Value)} to scroll</size></color>";
+            GUILayout.Label(header, _headerStyle);
+            bool repaint = Event.current.type == EventType.Repaint;
+            if (repaint) _measuredHeaderHeight = GUILayoutUtility.GetLastRect().height;
+
             _scroll = GUILayout.BeginScrollView(_scroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar);
             foreach (string line in _lines)
                 GUILayout.Label(line, _textStyle);
+            float listBottom = repaint && _lines.Count > 0 ? GUILayoutUtility.GetLastRect().yMax + _textStyle.margin.bottom : 0f;
             GUILayout.EndScrollView();
+            if (repaint)
+            {
+                // Real scroll range = drawn list height minus the visible part of the scroll view.
+                float visible = GUILayoutUtility.GetLastRect().height;
+                _measuredListHeight = listBottom;
+                _scrollMax = Mathf.Max(0f, listBottom - visible);
+            }
             GUILayout.EndArea();
+        }
+
+        private static string KeyName(KeyboardShortcut k)
+        {
+            switch (k.MainKey)
+            {
+                case KeyCode.UpArrow: return "\u2191";
+                case KeyCode.DownArrow: return "\u2193";
+                default: return k.ToString();
+            }
         }
 
         private void DrawTooltip(Row r)
